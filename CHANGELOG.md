@@ -4,9 +4,7 @@
 ### Stable Release
 #### Fix
 - Kubernetes: the upgrade strategy of a stateful pod is applied, it was written in a field ignored by Kubernetes. With
-  `on-delete`, pods are no longer replaced until they are deleted.
-- Kubernetes: with `rolling-upgrade`, `max-upgrading-pods` (1 by default) is the number of replicas of a stateful pod
-  upgraded by a deployment (`partition`). The others keep the previous version.
+  `on-delete`, pods are no longer replaced until they are deleted. `max-upgrading-pods` does not exist for them.
 - Kubernetes 1.37+: `max-unavailable-pods` is applied to stateful pods, when it is greater than 0.
 - Kubernetes: a stateless pod already deployed with `rolling-upgrade` can be changed to `recreate`, Kubernetes refused
   the update.

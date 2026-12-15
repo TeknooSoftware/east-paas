@@ -1622,32 +1622,25 @@ class StatefulSetsTranscriberTest extends TestCase
     }
 
     /**
-     * @return array<string, array{0: UpgradeStrategy, 1: int, 2: int, 3: string, 4: array<string, mixed>}>
+     * @return array<string, array{0: UpgradeStrategy, 1: int, 2: string, 3: array<string, mixed>}>
      */
     public static function upgradeStrategiesProvider(): array
     {
-        $rolling = static fn (int $partition, ?int $maxUnavailable): array => [
+        $rolling = static fn (?int $maxUnavailable): array => [
             'type' => 'RollingUpdate',
-            'rollingUpdate' => ['partition' => $partition, 'maxUnavailable' => $maxUnavailable],
+            'rollingUpdate' => ['maxUnavailable' => $maxUnavailable],
         ];
         $onDelete = ['type' => 'OnDelete', 'rollingUpdate' => null];
 
         return [
-            'rolling upgrade, 1.30' => [UpgradeStrategy::RollingUpgrade, 1, 2, '1.30', $rolling(2, null)],
-            'rolling upgrade, 1.36' => [UpgradeStrategy::RollingUpgrade, 2, 2, '1.36', $rolling(1, null)],
-            'rolling upgrade, 1.37' => [UpgradeStrategy::RollingUpgrade, 3, 2, '1.37', $rolling(0, 2)],
-            'rolling upgrade, 1.37, 0 unavailable' => [UpgradeStrategy::RollingUpgrade, 1, 0, '1.37', $rolling(2, null)],
-            'rolling upgrade, more than the replicas' => [
-                UpgradeStrategy::RollingUpgrade,
-                4,
-                2,
-                '1.30',
-                $rolling(0, null),
-            ],
-            'recreate, 1.30' => [UpgradeStrategy::Recreate, 1, 2, '1.30', $onDelete],
-            'recreate, 1.37' => [UpgradeStrategy::Recreate, 1, 2, '1.37', $onDelete],
-            'on delete, 1.30' => [UpgradeStrategy::OnDelete, 1, 2, '1.30', $onDelete],
-            'on delete, 1.37' => [UpgradeStrategy::OnDelete, 1, 2, '1.37', $onDelete],
+            'rolling upgrade, 1.30' => [UpgradeStrategy::RollingUpgrade, 2, '1.30', $rolling(null)],
+            'rolling upgrade, 1.36' => [UpgradeStrategy::RollingUpgrade, 2, '1.36', $rolling(null)],
+            'rolling upgrade, 1.37' => [UpgradeStrategy::RollingUpgrade, 2, '1.37', $rolling(2)],
+            'rolling upgrade, 1.37, 0 unavailable' => [UpgradeStrategy::RollingUpgrade, 0, '1.37', $rolling(null)],
+            'recreate, 1.30' => [UpgradeStrategy::Recreate, 2, '1.30', $onDelete],
+            'recreate, 1.37' => [UpgradeStrategy::Recreate, 2, '1.37', $onDelete],
+            'on delete, 1.30' => [UpgradeStrategy::OnDelete, 2, '1.30', $onDelete],
+            'on delete, 1.37' => [UpgradeStrategy::OnDelete, 2, '1.37', $onDelete],
         ];
     }
 
@@ -1657,7 +1650,6 @@ class StatefulSetsTranscriberTest extends TestCase
     #[DataProvider('upgradeStrategiesProvider')]
     public function testRunWritesTheUpdateStrategyOfTheStatefulSet(
         UpgradeStrategy $upgradeStrategy,
-        int $maxUpgradingPods,
         int $maxUnavailablePods,
         string $versionLevel,
         array $expectedStrategy,
@@ -1665,18 +1657,13 @@ class StatefulSetsTranscriberTest extends TestCase
         $cd = $this->createStub(CompiledDeploymentInterface::class);
         $cd->method('foreachPod')
             ->willReturnCallback(
-                function (callable $callback) use (
-                    $cd,
-                    $upgradeStrategy,
-                    $maxUpgradingPods,
-                    $maxUnavailablePods,
-                ): Stub {
+                function (callable $callback) use ($cd, $upgradeStrategy, $maxUnavailablePods): Stub {
                     $callback(
                         new Pod(
                             name: 'database',
                             replicas: 3,
                             containers: [new Container('mariadb', 'registry.hub.docker.com/library/mariadb', '11')],
-                            maxUpgradingPods: $maxUpgradingPods,
+                            maxUpgradingPods: 4,
                             maxUnavailablePods: $maxUnavailablePods,
                             upgradeStrategy: $upgradeStrategy,
                             isStateless: false,
