@@ -10,6 +10,8 @@
   the update.
 - Kubernetes: the running jobs of a scheduled job are no longer killed by a new deployment. They are cleaned after their
   `shelf-life`, and kept when it is `null`. A job with the concurrency `forbid` can overlap once after a deployment.
+- Kubernetes 1.32+: pods using a volume of the section `volumes` are no longer refused, its `local-path` was written as an
+  absolute `subPath`.
 
 #### Docs
 - Document `disable-user-isolation`, required to use NFS volumes from Kubernetes 1.36.

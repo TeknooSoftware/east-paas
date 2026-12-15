@@ -53,6 +53,7 @@ use Teknoo\Kubernetes\Repository\Repository;
 
 use function is_string;
 use function array_map;
+use function ltrim;
 use function preg_match;
 use function substr;
 use function version_compare;
@@ -224,7 +225,7 @@ trait PodsTranscriberTrait
                     && !$volume instanceof MapVolume
                     && $volume instanceof Volume
                 ) {
-                    $volumeConf['subPath'] = $volume->getLocalPath();
+                    $volumeConf['subPath'] = ltrim($volume->getLocalPath(), '/');
                     $volumeConf['readOnly'] = true;
                 }
 

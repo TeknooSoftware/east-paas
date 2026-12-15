@@ -1252,4 +1252,12 @@ class DeploymentTranscriberTest extends TestCase
 
         $this->assertSame($expectedStrategy, $manifest['spec']['strategy']);
     }
+
+    public function testRunWithAnImageVolumeWritesARelativeSubPath(): void
+    {
+        $capturedSpec = $this->runTranscribeWithClusterVersion('1.36', ['gitVersion' => 'v1.36.0']);
+
+        //The local path of the volume is `/foo`, Kubernetes refuses an absolute path
+        $this->assertSame('foo', $capturedSpec['containers'][0]['volumeMounts'][0]['subPath']);
+    }
 }

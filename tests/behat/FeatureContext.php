@@ -2642,7 +2642,7 @@ EOF;
         }
 
         if ($useImageVolumes) {
-            $populatedMountSubPath = ",\n                                        \"subPath\": \"/foo/bar\"";
+            $populatedMountSubPath = ",\n                                        \"subPath\": \"foo/bar\"";
         } else {
             $populatedMountSubPath = '';
         }
