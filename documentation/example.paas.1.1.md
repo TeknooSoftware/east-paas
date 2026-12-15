@@ -21,6 +21,9 @@ Project demo available [here](https://github.com/TeknooSoftware/east-paas-projec
         storage-provider: foo
         storage-size: 1Gi
         oci-registry-config-name: 'paas-config'
+        #From Kubernetes 1.36, pods run in their own user namespace (`hostUsers: false`). Kubernetes cannot mount a NFS
+        #volume in these pods: set to `true` if a pod uses one. Available only here, for all clusters
+        disable-user-isolation: false
         clusters:
             cluster-east:
                 storage-provider: foo

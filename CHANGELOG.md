@@ -11,6 +11,9 @@
 - Kubernetes: the running jobs of a scheduled job are no longer killed by a new deployment. They are cleaned after their
   `shelf-life`, and kept when it is `null`. A job with the concurrency `forbid` can overlap once after a deployment.
 
+#### Docs
+- Document `disable-user-isolation`, required to use NFS volumes from Kubernetes 1.36.
+
 ## [5.11.9] - 2026-11-25
 ### Stable Release
 #### Fix
