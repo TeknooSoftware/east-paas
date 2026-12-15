@@ -53,6 +53,7 @@ use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\PersistentVolume;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\SecretVolume;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\Volume;
 use Teknoo\East\Paas\Contracts\Compilation\CompiledDeploymentInterface;
+use Teknoo\East\Paas\Infrastructures\Kubernetes\Exception\InvalidArgumentException;
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Transcriber\JobTranscriber;
 use Teknoo\Kubernetes\Client as KubeClient;
 use Teknoo\Kubernetes\Model\Job;
@@ -1618,36 +1619,15 @@ class JobTranscriberTest extends TestCase
         $this->assertSame($name, $manifest['metadata']['name']);
     }
 
-    /**
-     * @return array<string, array{0: list<int>, 1: list<int>, 2: list<array{0: string, 1: list<int>}>}>
-     */
-    public static function successConditionsProvider(): array
-    {
-        return [
-            'default codes' => [[0], [1], [['FailJob', [1]]]],
-            '0 with another success code' => [[0, 5], [1], [['Ignore', [5]], ['FailJob', [1]]]],
-            'without 0' => [[5, 6], [1], [['Ignore', [5, 6]], ['FailJob', [1]]]],
-            'only 0' => [[0], [], []],
-        ];
-    }
-
-    /**
-     * Kubernetes refuses the exit code 0 in a `podFailurePolicy`, and a policy without rule
-     *
-     * @param list<int> $successExitCode
-     * @param list<int> $failureExistCode
-     * @param list<array{0: string, 1: list<int>}> $expectedRules
-     */
-    #[DataProvider('successConditionsProvider')]
-    public function testRunWritesThePodFailurePolicyWithoutTheExitCode0(
-        array $successExitCode,
-        array $failureExistCode,
-        array $expectedRules,
+    private function runWithSuccessCondition(
+        SuccessCondition $successCondition,
+        DeploymentRepository $repository,
+        PromiseInterface $promise,
     ): void {
         $job = new CDJob(
             name: 'translation',
             pods: [new Pod('php', 1, [new Container('php', 'registry.hub.docker.com/library/php', '8')])],
-            successCondition: new SuccessCondition($successExitCode, $failureExistCode, 'php'),
+            successCondition: $successCondition,
         );
 
         $cd = $this->createStub(CompiledDeploymentInterface::class);
@@ -1658,27 +1638,12 @@ class JobTranscriberTest extends TestCase
                 return $cd;
             });
 
-        $spec = [];
-        $repo = $this->createMock(DeploymentRepository::class);
-        $repo->method('setFieldSelector')->willReturnSelf();
-        $repo->method('first')->willReturn(null);
-        $repo->method('exists')->willReturn(false);
-        $repo->expects($this->once())
-            ->method('apply')
-            ->willReturnCallback(
-                function (Job $model) use (&$spec): array {
-                    $spec = $model->toArray()['spec'];
-
-                    return ['foo'];
-                }
-            );
+        $repository->method('setFieldSelector')->willReturnSelf();
+        $repository->method('first')->willReturn(null);
+        $repository->method('exists')->willReturn(false);
 
         $kubeClient = $this->createStub(KubeClient::class);
-        $kubeClient->method('__call')->willReturnMap([['jobs', [], $repo]]);
-
-        $promise = $this->createMock(PromiseInterface::class);
-        $promise->expects($this->once())->method('success');
-        $promise->expects($this->never())->method('fail');
+        $kubeClient->method('__call')->willReturnMap([['jobs', [], $repository]]);
 
         $this->buildTranscriber()->transcribe(
             compiledDeployment: $cd,
@@ -1688,22 +1653,73 @@ class JobTranscriberTest extends TestCase
             namespace: 'default_namespace',
             useHierarchicalNamespaces: false,
         );
+    }
 
-        if (empty($expectedRules)) {
-            $this->assertArrayNotHasKey('podFailurePolicy', $spec);
+    /**
+     * @return array<string, array{0: SuccessCondition, 1: array<string, mixed>|null}>
+     */
+    public static function successConditionsProvider(): array
+    {
+        $policy = static fn (array $onExitCodes): array => [
+            'rules' => [
+                ['action' => 'FailJob', 'onExitCodes' => ['operator' => 'In', ...$onExitCodes]],
+            ],
+        ];
 
-            return;
-        }
+        return [
+            'default codes' => [new SuccessCondition([0], [1]), $policy(['values' => [1]])],
+            'limited to a container' => [
+                new SuccessCondition([0], [1, 2], 'php'),
+                $policy(['values' => [1, 2], 'containerName' => 'php']),
+            ],
+            'without failure code' => [new SuccessCondition([0], []), null],
+        ];
+    }
 
-        $this->assertSame(
-            array_map(
-                static fn (array $rule): array => [
-                    'action' => $rule[0],
-                    'onExitCodes' => ['operator' => 'In', 'values' => $rule[1], 'containerName' => 'php'],
-                ],
-                $expectedRules,
-            ),
-            $spec['podFailurePolicy']['rules'],
-        );
+    /**
+     * @param array<string, mixed>|null $expectedPolicy
+     */
+    #[DataProvider('successConditionsProvider')]
+    public function testRunWritesOnlyTheFailureCodesInThePodFailurePolicy(
+        SuccessCondition $successCondition,
+        ?array $expectedPolicy,
+    ): void {
+        $spec = [];
+        $repository = $this->createMock(DeploymentRepository::class);
+        $repository->expects($this->once())
+            ->method('apply')
+            ->willReturnCallback(
+                function (Job $model) use (&$spec): array {
+                    $spec = $model->toArray()['spec'];
+
+                    return ['foo'];
+                }
+            );
+
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->once())->method('success');
+        $promise->expects($this->never())->method('fail');
+
+        $this->runWithSuccessCondition($successCondition, $repository, $promise);
+
+        $this->assertSame($expectedPolicy, $spec['podFailurePolicy'] ?? null);
+    }
+
+    public function testRunRefusesAnotherSuccessCodeThan0(): void
+    {
+        $repository = $this->createMock(DeploymentRepository::class);
+        $repository->expects($this->never())->method('apply');
+
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->never())->method('success');
+        $promise->expects($this->once())
+            ->method('fail')
+            ->with(
+                new InvalidArgumentException(
+                    'Kubernetes accepts only the exit code 0 in `success-on`, job translation'
+                )
+            );
+
+        $this->runWithSuccessCondition(new SuccessCondition([0, 5], [1]), $repository, $promise);
     }
 }

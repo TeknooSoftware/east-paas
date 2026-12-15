@@ -2994,16 +2994,6 @@ JSON;
                 "podFailurePolicy": {
                     "rules": [
                         {
-                            "action": "Ignore",
-                            "onExitCodes": {
-                                "operator": "In",
-                                "values": [
-                                    5
-                                ],
-                                "containerName": "php-translation"
-                            }
-                        },
-                        {
                             "action": "FailJob",
                             "onExitCodes": {
                                 "operator": "In",

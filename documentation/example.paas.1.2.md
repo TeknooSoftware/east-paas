@@ -320,12 +320,12 @@ secret.
           job-translation:
               planning: during-deployment #optional, default value
               completions:
-                  success-on: [0, 5]
+                  success-on: [0] #Kubernetes accepts only 0
                   fail-on: [1]
                   limit-on: "php-translation"
               pods:
                   php-translation:
-                      restart-policy: on-failure
+                      restart-policy: never #required by Kubernetes with `success-on` or `fail-on`
                       containers:
                           php-translation:
                               image: registry.teknoo.software/php-cli #Container image to use

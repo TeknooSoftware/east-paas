@@ -12,7 +12,8 @@
   `shelf-life`, and kept when it is `null`. A job with the concurrency `forbid` can overlap once after a deployment.
 - Kubernetes 1.32+: pods using a volume of the section `volumes` are no longer refused, its `local-path` was written as an
   absolute `subPath`.
-- Kubernetes: jobs with `success-on` or `fail-on` are no longer refused because of the exit code `0`.
+- Kubernetes: jobs with `success-on` or `fail-on` are no longer refused because of the exit code `0`. Another code in
+  `success-on` now makes the deployment fail: Kubernetes restarted the job without end.
 
 #### Docs
 - Document `disable-user-isolation`, required to use NFS volumes from Kubernetes 1.36.

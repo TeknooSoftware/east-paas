@@ -32,9 +32,9 @@ use Teknoo\East\Paas\Compilation\CompiledDeployment\Pod;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Pod\RestartPolicy;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Value\DefaultsBag;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\Volume;
+use Teknoo\East\Paas\Infrastructures\Kubernetes\Exception\InvalidArgumentException;
 
-use function array_filter;
-use function array_values;
+use function array_diff;
 
 /**
  * Trait to factorise jobs' features transcribing
@@ -106,27 +106,27 @@ trait JobTranscriberTrait
         }
 
         if (null !== ($successCondition = $job->getSuccessCondition())) {
-            foreach (['successExitCode', 'failureExistCode'] as $code) {
-                //0 is always a success for Kubernetes, which refuses it in these rules
-                $values = array_values(array_filter($successCondition->{$code}));
-                if (!empty($values)) {
-                    $rule = [
-                        'action' => match ($code) {
-                            'successExitCode' => 'Ignore',
-                            'failureExistCode' => 'FailJob',
-                        },
-                        'onExitCodes' => [
-                            'operator' => 'In',
-                            'values' => $values,
-                        ]
-                    ];
+            //The other codes can only restart the pod, without end
+            if (!empty(array_diff($successCondition->successExitCode, [0]))) {
+                throw new InvalidArgumentException(
+                    'Kubernetes accepts only the exit code 0 in `success-on`, job ' . $job->getName()
+                );
+            }
 
-                    if (!empty($successCondition->containerName)) {
-                        $rule['onExitCodes']['containerName'] = $successCondition->containerName;
-                    }
+            if (!empty($successCondition->failureExistCode)) {
+                $rule = [
+                    'action' => 'FailJob',
+                    'onExitCodes' => [
+                        'operator' => 'In',
+                        'values' => $successCondition->failureExistCode,
+                    ],
+                ];
 
-                    $specs['spec']['podFailurePolicy']['rules'][] = $rule;
+                if (!empty($successCondition->containerName)) {
+                    $rule['onExitCodes']['containerName'] = $successCondition->containerName;
                 }
+
+                $specs['spec']['podFailurePolicy']['rules'] = [$rule];
             }
         }
 
