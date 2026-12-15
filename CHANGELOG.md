@@ -1,5 +1,12 @@
 # Teknoo Software - PaaS - Change Log
 
+## [5.11.10] - 2026-12-15
+### Stable Release
+#### Fix
+- Kubernetes: the upgrade strategy of a stateful pod is applied, it was written in a field ignored by Kubernetes. With
+  `on-delete`, pods are no longer replaced until they are deleted. `max-upgrading-pods` does not exist for them.
+- Kubernetes 1.37+: `max-unavailable-pods` is applied to stateful pods, when it is greater than 0.
+
 ## [5.11.9] - 2026-11-25
 ### Stable Release
 #### Fix

@@ -105,6 +105,11 @@ trait PodsTranscriberTrait
         return version_compare($versionLevel, '1.32', '>=');
     }
 
+    private static function supportsStatefulSetMaxUnavailable(string $versionLevel): bool
+    {
+        return version_compare($versionLevel, '1.37', '>=');
+    }
+
     /**
      * @param array<string, mixed> $spec
      * @param array<string, SecretReference|MapReference|string> $variables
@@ -545,6 +550,7 @@ trait PodsTranscriberTrait
         bool $addServiceName,
         DefaultsBag $defaultsBag,
         string $versionLevel,
+        string $strategyKey = 'strategy',
     ): array {
         $specs = [
             'metadata' => [
@@ -560,7 +566,7 @@ trait PodsTranscriberTrait
             'spec' => [
                 'replicas' => $pod->getReplicas(),
                 'serviceName' => $prefixer($pod->getName()),
-                'strategy' => [],
+                $strategyKey => [],
                 'selector' => [
                     'matchLabels' => [
                         'name' => self::boundLabel($name),
@@ -592,7 +598,7 @@ trait PodsTranscriberTrait
             unset($specs['spec']['serviceName']);
         }
 
-        $specs['spec']['strategy'] = $updateStrategy();
+        $specs['spec'][$strategyKey] = $updateStrategy();
 
         return $specs;
     }

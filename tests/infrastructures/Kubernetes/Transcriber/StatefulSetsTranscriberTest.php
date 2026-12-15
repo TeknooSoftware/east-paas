@@ -29,6 +29,7 @@ use DomainException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Container;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\HealthCheck;
@@ -1618,5 +1619,153 @@ class StatefulSetsTranscriberTest extends TestCase
             ],
             $manifest['spec']['template']['metadata']['labels'],
         );
+    }
+
+    /**
+     * @return array<string, array{0: UpgradeStrategy, 1: int, 2: string, 3: bool, 4: array<string, mixed>}>
+     */
+    public static function upgradeStrategiesProvider(): array
+    {
+        $rolling = ['type' => 'RollingUpdate'];
+        $onDelete = ['type' => 'OnDelete'];
+
+        return [
+            'rolling upgrade, 1.30' => [UpgradeStrategy::RollingUpgrade, 2, '1.30', false, $rolling],
+            'rolling upgrade, 1.36' => [UpgradeStrategy::RollingUpgrade, 2, '1.36', false, $rolling],
+            'rolling upgrade, 1.37' => [
+                UpgradeStrategy::RollingUpgrade,
+                2,
+                '1.37',
+                false,
+                ['type' => 'RollingUpdate', 'rollingUpdate' => ['maxUnavailable' => 2]],
+            ],
+            //Kubernetes refuses 0, the default value in a PaaS file
+            'rolling upgrade, 1.37, without unavailable pod' => [
+                UpgradeStrategy::RollingUpgrade,
+                0,
+                '1.37',
+                false,
+                $rolling,
+            ],
+            'recreate, 1.30' => [UpgradeStrategy::Recreate, 2, '1.30', false, $onDelete],
+            'recreate, 1.37' => [UpgradeStrategy::Recreate, 2, '1.37', false, $onDelete],
+            'on delete, 1.30' => [UpgradeStrategy::OnDelete, 2, '1.30', false, $onDelete],
+            'on delete, 1.37' => [UpgradeStrategy::OnDelete, 2, '1.37', false, $onDelete],
+            'update, rolling upgrade, 1.36' => [
+                UpgradeStrategy::RollingUpgrade,
+                2,
+                '1.36',
+                true,
+                ['type' => 'RollingUpdate', 'rollingUpdate' => ['maxUnavailable' => null]],
+            ],
+            'update, rolling upgrade, 1.37' => [
+                UpgradeStrategy::RollingUpgrade,
+                2,
+                '1.37',
+                true,
+                ['type' => 'RollingUpdate', 'rollingUpdate' => ['maxUnavailable' => 2]],
+            ],
+            'update, rolling upgrade, 1.37, without unavailable pod' => [
+                UpgradeStrategy::RollingUpgrade,
+                0,
+                '1.37',
+                true,
+                ['type' => 'RollingUpdate', 'rollingUpdate' => ['maxUnavailable' => null]],
+            ],
+            'update, recreate, 1.37' => [
+                UpgradeStrategy::Recreate,
+                2,
+                '1.37',
+                true,
+                ['type' => 'OnDelete', 'rollingUpdate' => null],
+            ],
+            'update, on delete, 1.30' => [
+                UpgradeStrategy::OnDelete,
+                2,
+                '1.30',
+                true,
+                ['type' => 'OnDelete', 'rollingUpdate' => null],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $expectedStrategy
+     */
+    #[DataProvider('upgradeStrategiesProvider')]
+    public function testRunWritesTheUpdateStrategyOfTheStatefulSet(
+        UpgradeStrategy $upgradeStrategy,
+        int $maxUnavailablePods,
+        string $versionLevel,
+        bool $isUpdate,
+        array $expectedStrategy,
+    ): void {
+        $cd = $this->createStub(CompiledDeploymentInterface::class);
+        $cd->method('foreachPod')
+            ->willReturnCallback(
+                function (callable $callback) use ($cd, $upgradeStrategy, $maxUnavailablePods): Stub {
+                    $callback(
+                        new Pod(
+                            name: 'database',
+                            replicas: 3,
+                            containers: [new Container('mariadb', 'registry.hub.docker.com/library/mariadb', '11')],
+                            maxUpgradingPods: 4,
+                            maxUnavailablePods: $maxUnavailablePods,
+                            upgradeStrategy: $upgradeStrategy,
+                            isStateless: false,
+                        ),
+                        [],
+                        [],
+                        'a-prefix',
+                    );
+
+                    return $cd;
+                }
+            );
+
+        $previous = null;
+        if ($isUpdate) {
+            $previous = new StatefulSet(['metadata' => ['name' => 'a-prefix-database-sfset']]);
+        }
+
+        $manifest = [];
+        $sfsRepo = $this->createMock(StatefulSetRepository::class);
+        $sfsRepo->method('setLabelSelector')->willReturnSelf();
+        $sfsRepo->method('first')->willReturn($previous);
+        $sfsRepo->expects($this->once())
+            ->method('apply')
+            ->willReturnCallback(
+                function (StatefulSet $model) use (&$manifest): array {
+                    $manifest = $model->toArray();
+
+                    return ['foo'];
+                }
+            );
+
+        $pRepo = $this->createStub(PodRepository::class);
+        $pRepo->method('setLabelSelector')->willReturnSelf();
+        $pRepo->method('find')->willReturn(new PodCollection([]));
+
+        $kubeClient = $this->createStub(KubeClient::class);
+        $kubeClient->method('__call')->willReturnMap([
+            ['statefulsets', [], $sfsRepo],
+            ['pods', [], $pRepo],
+        ]);
+
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->once())->method('success')->with(['foo']);
+        $promise->expects($this->never())->method('fail');
+
+        new StatefulSetsTranscriber('paas.east.teknoo.net', $versionLevel)->transcribe(
+            compiledDeployment: $cd,
+            client: $kubeClient,
+            promise: $promise,
+            defaultsBag: $this->createStub(DefaultsBag::class),
+            namespace: 'default_namespace',
+            useHierarchicalNamespaces: false,
+        );
+
+        $this->assertSame($expectedStrategy, $manifest['spec']['updateStrategy']);
+        $this->assertArrayNotHasKey('strategy', $manifest['spec']);
     }
 }

@@ -2636,6 +2636,11 @@ EOF;
             }
         }
 
+        $statefulSetRollingUpdate = '';
+        if (version_compare($versionLevel, '1.37', '>=')) {
+            $statefulSetRollingUpdate = ', "rollingUpdate": {"maxUnavailable": 1}';
+        }
+
         if ($useImageVolumes) {
             $populatedMountSubPath = ",\n                                        \"subPath\": \"/foo/bar\"";
         } else {
@@ -3361,12 +3366,8 @@ EOF;
             "spec": {
                 "replicas": 2,
                 "serviceName": "{$prefix}php-pods",
-                "strategy": {
-                    "type": "RollingUpdate",
-                    "rollingUpdate": {
-                        "maxSurge": 2,
-                        "maxUnavailable": 1
-                    }
+                "updateStrategy": {
+                    "type": "RollingUpdate"{$statefulSetRollingUpdate}
                 },
                 "selector": {
                     "matchLabels": {
@@ -3824,12 +3825,8 @@ EOF;
             "spec": {
                 "replicas": 1,
                 "serviceName": "{$prefix}database",
-                "strategy": {
-                    "type": "RollingUpdate",
-                    "rollingUpdate": {
-                        "maxSurge": 1,
-                        "maxUnavailable": 0
-                    }
+                "updateStrategy": {
+                    "type": "RollingUpdate"
                 },
                 "selector": {
                     "matchLabels": {
