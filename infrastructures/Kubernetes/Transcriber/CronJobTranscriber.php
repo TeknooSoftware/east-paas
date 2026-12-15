@@ -37,6 +37,7 @@ use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\Volume;
 use Teknoo\East\Paas\Contracts\Compilation\CompiledDeploymentInterface;
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Contracts\Transcriber\DeploymentInterface;
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Contracts\Transcriber\TranscriberInterface;
+use Teknoo\East\Paas\Infrastructures\Kubernetes\Exception\DeletionTimeoutException;
 use Teknoo\Kubernetes\Client as KubernetesClient;
 use Teknoo\Kubernetes\Model\CronJob;
 use Teknoo\Kubernetes\Model\DeleteOptions;
@@ -66,6 +67,10 @@ class CronJobTranscriber implements DeploymentInterface
      */
     private const int MAX_NAME_LENGTH = 52;
 
+    private const int DELETION_CHECK_INTERVAL = 2;
+
+    private const int DELETION_MAX_CHECKS = 15;
+
     private ?SleepServiceInterface $sleepService = null;
 
     public function setSleepService(SleepServiceInterface $sleepService): self
@@ -73,6 +78,35 @@ class CronJobTranscriber implements DeploymentInterface
         $this->sleepService = $sleepService;
 
         return $this;
+    }
+
+    /**
+     * With the policy `Orphan`, Kubernetes deletes the CronJob only after the release of its Jobs. A CronJob applied
+     * before would update the one being deleted, and would be lost.
+     *
+     * @param Repository<CronJob> $repository
+     */
+    private static function waitForDeletion(
+        Repository $repository,
+        string $name,
+        ?SleepServiceInterface $sleepService,
+    ): void {
+        if (null === $sleepService) {
+            return;
+        }
+
+        for ($check = 0; $check < self::DELETION_MAX_CHECKS; ++$check) {
+            $sleepService->wait(self::DELETION_CHECK_INTERVAL);
+
+            if (!$repository->exists($name)) {
+                return;
+            }
+        }
+
+        $seconds = self::DELETION_MAX_CHECKS * self::DELETION_CHECK_INTERVAL;
+        throw new DeletionTimeoutException(
+            "The previous CronJob $name is still not deleted after $seconds seconds"
+        );
     }
 
     /**
@@ -275,16 +309,18 @@ class CronJobTranscriber implements DeploymentInterface
                             versionLevel: $versionLevel,
                         );
 
-                        if ($dRepository->exists($kubeSet->getMetadata('name') ?? $name . self::NAME_SUFFIX)) {
+                        $cronJobName = $kubeSet->getMetadata('name') ?? $name . self::NAME_SUFFIX;
+                        if ($dRepository->exists($cronJobName)) {
+                            //Jobs already created by the previous CronJob are kept, to let them finish
                             $dRepository->delete(
                                 $kubeSet,
                                 new DeleteOptions([
-                                    'cascade' => 'orphan',
+                                    'propagationPolicy' => 'Orphan',
                                     'gracePeriodSeconds' => 0,
                                 ])
                             );
 
-                            $sleepService?->wait(2);
+                            self::waitForDeletion($dRepository, $cronJobName, $sleepService);
                         }
 
                         $result = $dRepository->apply($kubeSet);

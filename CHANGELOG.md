@@ -8,6 +8,8 @@
 - Kubernetes 1.37+: `max-unavailable-pods` is applied to stateful pods, when it is greater than 0.
 - Kubernetes: a stateless pod already deployed with `rolling-upgrade` can be changed to `recreate`, Kubernetes refused
   the update.
+- Kubernetes: the running jobs of a scheduled job are no longer killed by a new deployment. They are cleaned after their
+  `shelf-life`, and kept when it is `null`. A job with the concurrency `forbid` can overlap once after a deployment.
 
 ## [5.11.9] - 2026-11-25
 ### Stable Release
