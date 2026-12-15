@@ -1,0 +1,20 @@
+paas: #Dedicated to compiler
+    version: v1.1
+
+jobs:
+    job-translation:
+        completions:
+            success-on: [0, 5]
+        pods:
+            php-translation:
+                containers:
+                    php-translation:
+                        image: registry.hub.docker.com/bash
+                        version: alpine
+
+pods:
+    shell:
+        containers:
+            sleep:
+                image: registry.hub.docker.com/bash
+                version: alpine

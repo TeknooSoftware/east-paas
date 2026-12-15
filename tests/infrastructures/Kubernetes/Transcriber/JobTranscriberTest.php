@@ -53,7 +53,6 @@ use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\PersistentVolume;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\SecretVolume;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\Volume;
 use Teknoo\East\Paas\Contracts\Compilation\CompiledDeploymentInterface;
-use Teknoo\East\Paas\Infrastructures\Kubernetes\Exception\InvalidArgumentException;
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Transcriber\JobTranscriber;
 use Teknoo\Kubernetes\Client as KubeClient;
 use Teknoo\Kubernetes\Model\Job;
@@ -1619,42 +1618,6 @@ class JobTranscriberTest extends TestCase
         $this->assertSame($name, $manifest['metadata']['name']);
     }
 
-    private function runWithSuccessCondition(
-        SuccessCondition $successCondition,
-        DeploymentRepository $repository,
-        PromiseInterface $promise,
-    ): void {
-        $job = new CDJob(
-            name: 'translation',
-            pods: [new Pod('php', 1, [new Container('php', 'registry.hub.docker.com/library/php', '8')])],
-            successCondition: $successCondition,
-        );
-
-        $cd = $this->createStub(CompiledDeploymentInterface::class);
-        $cd->method('foreachJob')
-            ->willReturnCallback(function (callable $callback) use ($cd, $job): Stub {
-                $callback($job, [], [], 'a-prefix');
-
-                return $cd;
-            });
-
-        $repository->method('setFieldSelector')->willReturnSelf();
-        $repository->method('first')->willReturn(null);
-        $repository->method('exists')->willReturn(false);
-
-        $kubeClient = $this->createStub(KubeClient::class);
-        $kubeClient->method('__call')->willReturnMap([['jobs', [], $repository]]);
-
-        $this->buildTranscriber()->transcribe(
-            compiledDeployment: $cd,
-            client: $kubeClient,
-            promise: $promise,
-            defaultsBag: $this->createStub(DefaultsBag::class),
-            namespace: 'default_namespace',
-            useHierarchicalNamespaces: false,
-        );
-    }
-
     /**
      * @return array<string, array{0: SuccessCondition, 1: array<string, mixed>|null}>
      */
@@ -1684,8 +1647,25 @@ class JobTranscriberTest extends TestCase
         SuccessCondition $successCondition,
         ?array $expectedPolicy,
     ): void {
+        $job = new CDJob(
+            name: 'translation',
+            pods: [new Pod('php', 1, [new Container('php', 'registry.hub.docker.com/library/php', '8')])],
+            successCondition: $successCondition,
+        );
+
+        $cd = $this->createStub(CompiledDeploymentInterface::class);
+        $cd->method('foreachJob')
+            ->willReturnCallback(function (callable $callback) use ($cd, $job): Stub {
+                $callback($job, [], [], 'a-prefix');
+
+                return $cd;
+            });
+
         $spec = [];
         $repository = $this->createMock(DeploymentRepository::class);
+        $repository->method('setFieldSelector')->willReturnSelf();
+        $repository->method('first')->willReturn(null);
+        $repository->method('exists')->willReturn(false);
         $repository->expects($this->once())
             ->method('apply')
             ->willReturnCallback(
@@ -1700,26 +1680,18 @@ class JobTranscriberTest extends TestCase
         $promise->expects($this->once())->method('success');
         $promise->expects($this->never())->method('fail');
 
-        $this->runWithSuccessCondition($successCondition, $repository, $promise);
+        $kubeClient = $this->createStub(KubeClient::class);
+        $kubeClient->method('__call')->willReturnMap([['jobs', [], $repository]]);
+
+        $this->buildTranscriber()->transcribe(
+            compiledDeployment: $cd,
+            client: $kubeClient,
+            promise: $promise,
+            defaultsBag: $this->createStub(DefaultsBag::class),
+            namespace: 'default_namespace',
+            useHierarchicalNamespaces: false,
+        );
 
         $this->assertSame($expectedPolicy, $spec['podFailurePolicy'] ?? null);
-    }
-
-    public function testRunRefusesAnotherSuccessCodeThan0(): void
-    {
-        $repository = $this->createMock(DeploymentRepository::class);
-        $repository->expects($this->never())->method('apply');
-
-        $promise = $this->createMock(PromiseInterface::class);
-        $promise->expects($this->never())->method('success');
-        $promise->expects($this->once())
-            ->method('fail')
-            ->with(
-                new InvalidArgumentException(
-                    'Kubernetes accepts only the exit code 0 in `success-on`, job translation'
-                )
-            );
-
-        $this->runWithSuccessCondition(new SuccessCondition([0, 5], [1]), $repository, $promise);
     }
 }
