@@ -52,6 +52,7 @@ use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\SecretVolume;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\Volume;
 use Teknoo\East\Paas\Contracts\Compilation\CompiledDeploymentInterface;
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Exception\DeletionTimeoutException;
+use Teknoo\East\Paas\Infrastructures\Kubernetes\Exception\InvalidArgumentException;
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Transcriber\CronJobTranscriber;
 use Teknoo\Kubernetes\Client as KubeClient;
 use Teknoo\Kubernetes\Model\CronJob;
@@ -1794,7 +1795,7 @@ class CronJobTranscriberTest extends TestCase
      * @param callable(int): bool $exists Receives the rank of the call to `exists()`, from 1
      * @return array{0: list<string>, 1: array<string, mixed>} ordered calls and options of the deletion
      */
-    private function redeploy(callable $exists, PromiseInterface $promise): array
+    private function redeploy(callable $exists, PromiseInterface $promise, ?CDJob $job = null): array
     {
         $calls = [];
         $options = [];
@@ -1831,8 +1832,8 @@ class CronJobTranscriberTest extends TestCase
 
         $cd = $this->createStub(CompiledDeploymentInterface::class);
         $cd->method('foreachJob')
-            ->willReturnCallback(function (callable $callback) use ($cd): Stub {
-                $callback($this->buildScheduledJob(), [], [], 'a-prefix');
+            ->willReturnCallback(function (callable $callback) use ($cd, $job): Stub {
+                $callback($job ?? $this->buildScheduledJob(), [], [], 'a-prefix');
 
                 return $cd;
             });
@@ -1898,5 +1899,30 @@ class CronJobTranscriberTest extends TestCase
 
         $this->assertCount(15, array_keys($calls, 'wait 2', true));
         $this->assertNotContains('apply a-prefix-backup-dump-cronjob', $calls);
+    }
+
+    public function testRunRefusesAnotherSuccessCodeThan0WithoutDeletingThePreviousCronJob(): void
+    {
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->never())->method('success');
+        $promise->expects($this->once())
+            ->method('fail')
+            ->with(
+                new InvalidArgumentException('Kubernetes accepts only the exit code 0 in `success-on`, job backup')
+            );
+
+        [$calls] = $this->redeploy(
+            static fn (): bool => true,
+            $promise,
+            new CDJob(
+                name: 'backup',
+                pods: [new Pod('dump', 1, [new Container('dump', 'registry.hub.docker.com/library/alpine', '3.20')])],
+                planning: CDJob\Planning::Scheduled,
+                planningSchedule: '17 3 * * *',
+                successCondition: new SuccessCondition([0, 5], [1]),
+            ),
+        );
+
+        $this->assertSame([], $calls);
     }
 }
