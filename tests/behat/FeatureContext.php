@@ -3368,6 +3368,7 @@ EOF;
                 "updateStrategy": {
                     "type": "RollingUpdate",
                     "rollingUpdate": {
+                        "partition": 0,
                         "maxUnavailable": {$statefulSetMaxUnavailable}
                     }
                 },
@@ -3830,6 +3831,7 @@ EOF;
                 "updateStrategy": {
                     "type": "RollingUpdate",
                     "rollingUpdate": {
+                        "partition": 0,
                         "maxUnavailable": null
                     }
                 },

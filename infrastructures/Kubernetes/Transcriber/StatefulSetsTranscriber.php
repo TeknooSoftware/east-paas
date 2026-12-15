@@ -39,6 +39,7 @@ use Teknoo\Kubernetes\Repository\Repository;
 use Teknoo\Recipe\Promise\PromiseInterface;
 use Throwable;
 
+use function max;
 use function substr;
 use function version_compare;
 
@@ -112,6 +113,8 @@ class StatefulSetsTranscriber implements DeploymentInterface
                 UpgradeStrategy::RollingUpgrade => [
                     'type' => 'RollingUpdate',
                     'rollingUpdate' => [
+                        //Only the pods from this rank are upgraded
+                        'partition' => max(0, $pod->getReplicas() - $pod->getMaxUpgradingPods()),
                         'maxUnavailable' => $maxUnavailable,
                     ],
                 ],
