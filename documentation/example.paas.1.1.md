@@ -21,6 +21,9 @@ Project demo available [here](https://github.com/TeknooSoftware/east-paas-projec
         storage-provider: foo
         storage-size: 1Gi
         oci-registry-config-name: 'paas-config'
+        #From Kubernetes 1.36, pods run in their own user namespace (`hostUsers: false`). Kubernetes cannot mount a NFS
+        #volume in these pods: set to `true` if a pod uses one. Available only here, for all clusters
+        disable-user-isolation: false
         clusters:
             cluster-east:
                 storage-provider: foo
@@ -264,12 +267,12 @@ Project demo available [here](https://github.com/TeknooSoftware/east-paas-projec
           job-translation:
               planning: during-deployment #optional, default value
               completions:
-                  success-on: [0, 5]
+                  success-on: [0] #Kubernetes accepts only 0
                   fail-on: [1]
                   limit-on: "php-translation"
               pods:
                   php-translation:
-                      restart-policy: on-failure
+                      restart-policy: never #required by Kubernetes with `success-on` or `fail-on`
                       containers:
                           php-translation:
                               image: registry.teknoo.software/php-cli #Container image to use

@@ -91,6 +91,8 @@ class DeploymentTranscriber implements DeploymentInterface
             version: $version,
             prefixer: $prefixer,
             requireLabel: $requireLabel,
+            strategyKey: 'strategy',
+            //Kubernetes merges an update with the previous manifest: null erases the previous value
             updateStrategy: static fn (): array => match ($pod->getUpgradeStrategy()) {
                 UpgradeStrategy::RollingUpgrade => [
                     'type' => 'RollingUpdate',
@@ -101,6 +103,7 @@ class DeploymentTranscriber implements DeploymentInterface
                 ],
                 UpgradeStrategy::Recreate => [
                     'type' => 'Recreate',
+                    'rollingUpdate' => null,
                 ],
                 UpgradeStrategy::OnDelete => throw new InvalidArgumentException(
                     'OnDelete strategy is not available for stateless pod'

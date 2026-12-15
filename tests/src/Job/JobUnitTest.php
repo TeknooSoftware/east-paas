@@ -29,6 +29,7 @@ use DateTimeImmutable;
 use DomainException;
 use Exception;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
@@ -128,6 +129,7 @@ class JobUnitTest extends TestCase
             'foo' => 'bar',
             'bar' => 'FOO',
         ],
+        ?Cluster $cluster = null,
     ): JobUnit {
         return new JobUnit(
             id: $id,
@@ -136,7 +138,7 @@ class JobUnitTest extends TestCase
             prefix: $prefix,
             sourceRepository: $this->getSourceRepositoryMock(true),
             imagesRegistry: $imageRegistry ?? $this->getImagesRegistryMock(true),
-            clusters: [$this->getClusterMock(true)],
+            clusters: [$cluster ?? $this->getClusterMock(true)],
             variables: $variables,
             history: new History(null, 'foo', new DateTimeImmutable('2018-05-01')),
             extra: $extra,
@@ -815,6 +817,48 @@ class JobUnitTest extends TestCase
                 )
             )
         );
+    }
+
+    /**
+     * @param array<int, int> $codes
+     */
+    private function updateVariablesInWithSuccessCodes(string $clusterType, array $codes, PromiseInterface $promise): void
+    {
+        $this->buildObject(cluster: new Cluster()->setType($clusterType))->updateVariablesIn(
+            [
+                'jobs' => [
+                    'init' => ['pods' => []],
+                    'translation' => ['completions' => ['success-on' => $codes]],
+                ],
+            ],
+            $promise,
+        );
+    }
+
+    public function testUpdateVariablesInRefusesAnotherSuccessCodeThan0OnKubernetes(): void
+    {
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->never())->method('success');
+        $promise->expects($this->once())
+            ->method('fail')
+            ->with(
+                new DomainException('Kubernetes accepts only the exit code 0 in `success-on`, job translation', 400)
+            );
+
+        $this->updateVariablesInWithSuccessCodes('kubernetes', [0, 5], $promise);
+    }
+
+    #[TestWith(['kubernetes', [0]])]
+    #[TestWith(['docker-compose', [0, 5]])]
+    public function testUpdateVariablesInAcceptsTheSuccessCodesSupportedByTheCluster(
+        string $clusterType,
+        array $codes,
+    ): void {
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->once())->method('success');
+        $promise->expects($this->never())->method('fail');
+
+        $this->updateVariablesInWithSuccessCodes($clusterType, $codes, $promise);
     }
 
     public function testUpdateVariablesInForEmpty(): void

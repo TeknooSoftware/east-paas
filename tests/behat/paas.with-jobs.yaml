@@ -204,7 +204,7 @@ jobs:
     job-translation:
         planning: during-deployment
         completions:
-            success-on: [0, 5]
+            success-on: [0]
             fail-on: [1]
             limit-on: "php-translation"
             shelf-life: null

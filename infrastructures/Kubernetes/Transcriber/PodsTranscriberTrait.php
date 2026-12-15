@@ -53,6 +53,7 @@ use Teknoo\Kubernetes\Repository\Repository;
 
 use function is_string;
 use function array_map;
+use function ltrim;
 use function preg_match;
 use function substr;
 use function version_compare;
@@ -224,7 +225,7 @@ trait PodsTranscriberTrait
                     && !$volume instanceof MapVolume
                     && $volume instanceof Volume
                 ) {
-                    $volumeConf['subPath'] = $volume->getLocalPath();
+                    $volumeConf['subPath'] = ltrim($volume->getLocalPath(), '/');
                     $volumeConf['readOnly'] = true;
                 }
 
@@ -541,6 +542,7 @@ trait PodsTranscriberTrait
         int $version,
         callable $prefixer,
         string $requireLabel,
+        string $strategyKey,
         callable $updateStrategy,
         bool $addServiceName,
         DefaultsBag $defaultsBag,
@@ -560,7 +562,7 @@ trait PodsTranscriberTrait
             'spec' => [
                 'replicas' => $pod->getReplicas(),
                 'serviceName' => $prefixer($pod->getName()),
-                'strategy' => [],
+                $strategyKey => [],
                 'selector' => [
                     'matchLabels' => [
                         'name' => self::boundLabel($name),
@@ -592,7 +594,7 @@ trait PodsTranscriberTrait
             unset($specs['spec']['serviceName']);
         }
 
-        $specs['spec']['strategy'] = $updateStrategy();
+        $specs['spec'][$strategyKey] = $updateStrategy();
 
         return $specs;
     }

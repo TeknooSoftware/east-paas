@@ -151,7 +151,6 @@ services:
             completions: 1
             success_exit_codes:
                 - 0
-                - 5
             failure_exit_codes:
                 - 1
     a-prefix-job-backup-backup:

@@ -40,6 +40,7 @@ use Teknoo\Recipe\Promise\PromiseInterface;
 use Throwable;
 
 use function substr;
+use function version_compare;
 
 /**
  * "Stateful Sets transcriber" to translate CompiledDeployment's pods and containers to Kubernetes ReplicationsSet
@@ -90,6 +91,12 @@ class StatefulSetsTranscriber implements DeploymentInterface
         DefaultsBag $defaultsBag,
         string $versionLevel,
     ): array {
+        //Available from Kubernetes 1.37, which refuses 0
+        $maxUnavailable = null;
+        if (version_compare($versionLevel, '1.37', '>=') && 0 < $pod->getMaxUnavailablePods()) {
+            $maxUnavailable = $pod->getMaxUnavailablePods();
+        }
+
         $specs = static::commonSpecWriting(
             name: $name,
             pod: $pod,
@@ -99,19 +106,22 @@ class StatefulSetsTranscriber implements DeploymentInterface
             version: $version,
             prefixer: $prefixer,
             requireLabel: $requireLabel,
-            updateStrategy: fn (): array => match ($pod->getUpgradeStrategy()) {
+            strategyKey: 'updateStrategy',
+            //Kubernetes merges an update with the previous manifest: null erases the previous value
+            updateStrategy: static fn (): array => match ($pod->getUpgradeStrategy()) {
                 UpgradeStrategy::RollingUpgrade => [
                     'type' => 'RollingUpdate',
                     'rollingUpdate' => [
-                        'maxSurge' => $pod->getMaxUpgradingPods(),
-                        'maxUnavailable' => $pod->getMaxUnavailablePods(),
+                        'maxUnavailable' => $maxUnavailable,
                     ],
                 ],
                 UpgradeStrategy::Recreate => [
                     'type' => 'OnDelete',
+                    'rollingUpdate' => null,
                 ],
                 UpgradeStrategy::OnDelete => [
                     'type' => 'OnDelete',
+                    'rollingUpdate' => null,
                 ],
             },
             addServiceName: true,
