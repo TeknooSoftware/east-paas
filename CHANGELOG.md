@@ -3,20 +3,20 @@
 ## [5.11.10] - 2026-12-15
 ### Stable Release
 #### Fix
-- Kubernetes: the upgrade strategy of a stateful pod is applied, it was written in a field ignored by Kubernetes. With
-  `on-delete`, pods are no longer replaced until they are deleted. `max-upgrading-pods` does not exist for them.
-- Kubernetes 1.37+: `max-unavailable-pods` is applied to stateful pods, when it is greater than 0.
-- Kubernetes: a stateless pod already deployed with `rolling-upgrade` can be changed to `recreate`, Kubernetes refused
-  the update.
-- Kubernetes: the running jobs of a scheduled job are no longer killed by a new deployment. They are cleaned after their
-  `shelf-life`, and kept when it is `null`. A job with the concurrency `forbid` can overlap once after a deployment.
-- Kubernetes 1.32+: pods using a volume of the section `volumes` are no longer refused, its `local-path` was written as an
-  absolute `subPath`.
-- Kubernetes: jobs with `success-on` or `fail-on` are no longer refused because of the exit code `0`. Another code in
-  `success-on` is refused when the configuration is read: Kubernetes restarted the job without end.
+- Kubernetes Deployments: fix the change from `rolling-upgrade` to `recreate`.
+- Kubernetes StatefulSets:
+  - Fix the upgrade strategy, which was ignored. With `on-delete`, pods are now replaced only when they are deleted.
+  - Support `max-unavailable-pods` from Kubernetes 1.37. `max-upgrading-pods` has no effect on them.
+- Kubernetes CronJobs:
+  - A deployment no longer kills the running jobs. They are cleaned after their `shelf-life`.
+  - With the concurrency `forbid`, a job can overlap once after a deployment.
+- Kubernetes Jobs:
+  - Fix the jobs with `success-on` or `fail-on`, which were refused by Kubernetes.
+  - Only `0` is allowed in `success-on`. Other codes are refused before the images are built.
+- Kubernetes volumes: fix the pods using the section `volumes`, which were refused from Kubernetes 1.32.
 
 #### Docs
-- Document `disable-user-isolation`, required to use NFS volumes from Kubernetes 1.36.
+- Document `disable-user-isolation`, required for NFS volumes from Kubernetes 1.36.
 
 ## [5.11.9] - 2026-11-25
 ### Stable Release
