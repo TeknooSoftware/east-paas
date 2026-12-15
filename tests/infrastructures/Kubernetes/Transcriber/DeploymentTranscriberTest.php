@@ -1177,21 +1177,16 @@ class DeploymentTranscriberTest extends TestCase
     }
 
     /**
-     * @return array<string, array{0: UpgradeStrategy, 1: bool, 2: array<string, mixed>}>
+     * @return array<string, array{0: UpgradeStrategy, 1: array<string, mixed>}>
      */
     public static function upgradeStrategiesProvider(): array
     {
-        $rolling = ['type' => 'RollingUpdate', 'rollingUpdate' => ['maxSurge' => 2, 'maxUnavailable' => 1]];
-
         return [
-            'rolling upgrade' => [UpgradeStrategy::RollingUpgrade, false, $rolling],
-            'recreate' => [UpgradeStrategy::Recreate, false, ['type' => 'Recreate']],
-            'update, rolling upgrade' => [UpgradeStrategy::RollingUpgrade, true, $rolling],
-            'update, recreate' => [
-                UpgradeStrategy::Recreate,
-                true,
-                ['type' => 'Recreate', 'rollingUpdate' => null],
+            'rolling upgrade' => [
+                UpgradeStrategy::RollingUpgrade,
+                ['type' => 'RollingUpdate', 'rollingUpdate' => ['maxSurge' => 2, 'maxUnavailable' => 1]],
             ],
+            'recreate' => [UpgradeStrategy::Recreate, ['type' => 'Recreate', 'rollingUpdate' => null]],
         ];
     }
 
@@ -1199,9 +1194,8 @@ class DeploymentTranscriberTest extends TestCase
      * @param array<string, mixed> $expectedStrategy
      */
     #[DataProvider('upgradeStrategiesProvider')]
-    public function testRunErasesTheRollingUpdateOfThePreviousDeployment(
+    public function testRunWritesTheStrategyOfTheDeployment(
         UpgradeStrategy $upgradeStrategy,
-        bool $isUpdate,
         array $expectedStrategy,
     ): void {
         $cd = $this->createStub(CompiledDeploymentInterface::class);
@@ -1226,15 +1220,10 @@ class DeploymentTranscriberTest extends TestCase
                 }
             );
 
-        $previous = null;
-        if ($isUpdate) {
-            $previous = new Deployment(['metadata' => ['name' => 'a-prefix-demo-dplmt']]);
-        }
-
         $manifest = [];
         $dRepo = $this->createMock(DeploymentRepository::class);
         $dRepo->method('setLabelSelector')->willReturnSelf();
-        $dRepo->method('first')->willReturn($previous);
+        $dRepo->method('first')->willReturn(null);
         $dRepo->expects($this->once())
             ->method('apply')
             ->willReturnCallback(

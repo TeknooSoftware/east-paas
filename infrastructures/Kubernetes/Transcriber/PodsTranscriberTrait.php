@@ -105,11 +105,6 @@ trait PodsTranscriberTrait
         return version_compare($versionLevel, '1.32', '>=');
     }
 
-    private static function supportsStatefulSetMaxUnavailable(string $versionLevel): bool
-    {
-        return version_compare($versionLevel, '1.37', '>=');
-    }
-
     /**
      * @param array<string, mixed> $spec
      * @param array<string, SecretReference|MapReference|string> $variables
@@ -546,11 +541,11 @@ trait PodsTranscriberTrait
         int $version,
         callable $prefixer,
         string $requireLabel,
+        string $strategyKey,
         callable $updateStrategy,
         bool $addServiceName,
         DefaultsBag $defaultsBag,
         string $versionLevel,
-        string $strategyKey = 'strategy',
     ): array {
         $specs = [
             'metadata' => [

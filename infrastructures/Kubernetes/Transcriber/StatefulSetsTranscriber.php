@@ -34,13 +34,13 @@ use Teknoo\East\Paas\Contracts\Compilation\CompiledDeploymentInterface;
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Contracts\Transcriber\DeploymentInterface;
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Contracts\Transcriber\TranscriberInterface;
 use Teknoo\Kubernetes\Client as KubernetesClient;
-use Teknoo\Kubernetes\Model\Model;
 use Teknoo\Kubernetes\Model\StatefulSet;
 use Teknoo\Kubernetes\Repository\Repository;
 use Teknoo\Recipe\Promise\PromiseInterface;
 use Throwable;
 
 use function substr;
+use function version_compare;
 
 /**
  * "Stateful Sets transcriber" to translate CompiledDeployment's pods and containers to Kubernetes ReplicationsSet
@@ -73,41 +73,6 @@ class StatefulSetsTranscriber implements DeploymentInterface
      */
     private const int MAX_NAME_LENGTH = 52;
 
-    /**
-     * A StatefulSet has no `maxSurge`, and Kubernetes refuses a `maxUnavailable` equal to 0: without it, pods are
-     * replaced one by one.
-     *
-     * @return array<string, string|array<string, int>>
-     */
-    private static function writeRollingUpdate(Pod $pod, string $versionLevel): array
-    {
-        $strategy = ['type' => 'RollingUpdate'];
-
-        if (0 < $pod->getMaxUnavailablePods() && self::supportsStatefulSetMaxUnavailable($versionLevel)) {
-            $strategy['rollingUpdate'] = ['maxUnavailable' => $pod->getMaxUnavailablePods()];
-        }
-
-        return $strategy;
-    }
-
-    /**
-     * An existing StatefulSet is merged by Kubernetes with the new manifest: options of the previous strategy not
-     * redefined are kept, and `rollingUpdate` is refused with the type `OnDelete`. They are erased with a null value.
-     */
-    private static function erasePreviousStrategy(Model $kubeSet): Model
-    {
-        return $kubeSet->updateModel(
-            static function (array $attributes): array {
-                if ('RollingUpdate' === $attributes['spec']['updateStrategy']['type']) {
-                    $attributes['spec']['updateStrategy']['rollingUpdate']['maxUnavailable'] ??= null;
-                } else {
-                    $attributes['spec']['updateStrategy']['rollingUpdate'] = null;
-                }
-
-                return $attributes;
-            }
-        );
-    }
 
     /**
      * @param array<string, array<string, Image>>|Image[][] $images
@@ -126,6 +91,12 @@ class StatefulSetsTranscriber implements DeploymentInterface
         DefaultsBag $defaultsBag,
         string $versionLevel,
     ): array {
+        //Available from Kubernetes 1.37, which refuses 0
+        $maxUnavailable = null;
+        if (version_compare($versionLevel, '1.37', '>=') && 0 < $pod->getMaxUnavailablePods()) {
+            $maxUnavailable = $pod->getMaxUnavailablePods();
+        }
+
         $specs = static::commonSpecWriting(
             name: $name,
             pod: $pod,
@@ -135,19 +106,27 @@ class StatefulSetsTranscriber implements DeploymentInterface
             version: $version,
             prefixer: $prefixer,
             requireLabel: $requireLabel,
-            updateStrategy: fn (): array => match ($pod->getUpgradeStrategy()) {
-                UpgradeStrategy::RollingUpgrade => self::writeRollingUpdate($pod, $versionLevel),
+            strategyKey: 'updateStrategy',
+            //Kubernetes merges an update with the previous manifest: null erases the previous value
+            updateStrategy: static fn (): array => match ($pod->getUpgradeStrategy()) {
+                UpgradeStrategy::RollingUpgrade => [
+                    'type' => 'RollingUpdate',
+                    'rollingUpdate' => [
+                        'maxUnavailable' => $maxUnavailable,
+                    ],
+                ],
                 UpgradeStrategy::Recreate => [
                     'type' => 'OnDelete',
+                    'rollingUpdate' => null,
                 ],
                 UpgradeStrategy::OnDelete => [
                     'type' => 'OnDelete',
+                    'rollingUpdate' => null,
                 ],
             },
             addServiceName: true,
             defaultsBag: $defaultsBag,
             versionLevel: $versionLevel,
-            strategyKey: 'updateStrategy',
         );
 
         //Only the name of the StatefulSet is bounded: its labels, its selectors and its `serviceName` are computed
@@ -250,10 +229,6 @@ class StatefulSetsTranscriber implements DeploymentInterface
                     defaultsBag: $defaultsBag,
                     versionLevel: $versionLevel,
                 );
-
-                if (null !== $previousStatefulSet) {
-                    $kubeSet = self::erasePreviousStrategy($kubeSet);
-                }
 
                 try {
                     $result = $sfsRepository->apply($kubeSet);

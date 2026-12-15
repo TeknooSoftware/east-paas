@@ -2636,9 +2636,9 @@ EOF;
             }
         }
 
-        $statefulSetRollingUpdate = '';
+        $statefulSetMaxUnavailable = 'null';
         if (version_compare($versionLevel, '1.37', '>=')) {
-            $statefulSetRollingUpdate = ', "rollingUpdate": {"maxUnavailable": 1}';
+            $statefulSetMaxUnavailable = '1';
         }
 
         if ($useImageVolumes) {
@@ -3251,7 +3251,8 @@ EOF;
             "spec": {
                 "replicas": 1,
                 "strategy": {
-                    "type": "Recreate"
+                    "type": "Recreate",
+                    "rollingUpdate": null
                 },
                 "selector": {
                     "matchLabels": {
@@ -3367,7 +3368,10 @@ EOF;
                 "replicas": 2,
                 "serviceName": "{$prefix}php-pods",
                 "updateStrategy": {
-                    "type": "RollingUpdate"{$statefulSetRollingUpdate}
+                    "type": "RollingUpdate",
+                    "rollingUpdate": {
+                        "maxUnavailable": {$statefulSetMaxUnavailable}
+                    }
                 },
                 "selector": {
                     "matchLabels": {
@@ -3826,7 +3830,10 @@ EOF;
                 "replicas": 1,
                 "serviceName": "{$prefix}database",
                 "updateStrategy": {
-                    "type": "RollingUpdate"
+                    "type": "RollingUpdate",
+                    "rollingUpdate": {
+                        "maxUnavailable": null
+                    }
                 },
                 "selector": {
                     "matchLabels": {

@@ -36,7 +36,6 @@ use Teknoo\East\Paas\Infrastructures\Kubernetes\Contracts\Transcriber\Transcribe
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Exception\InvalidArgumentException;
 use Teknoo\Kubernetes\Client as KubernetesClient;
 use Teknoo\Kubernetes\Model\Deployment;
-use Teknoo\Kubernetes\Model\Model;
 use Teknoo\Kubernetes\Repository\Repository;
 use Teknoo\Recipe\Promise\PromiseInterface;
 use Throwable;
@@ -65,20 +64,6 @@ class DeploymentTranscriber implements DeploymentInterface
 
     private const string MAP_SUFFIX = '-map';
 
-    /**
-     * An existing Deployment is merged by Kubernetes with the new manifest: the previous `rollingUpdate` is kept, and
-     * is refused with the type `Recreate`. It is erased with a null value.
-     */
-    private static function erasePreviousRollingUpdate(Model $kubeSet): Model
-    {
-        return $kubeSet->updateModel(
-            static function (array $attributes): array {
-                $attributes['spec']['strategy']['rollingUpdate'] = null;
-
-                return $attributes;
-            }
-        );
-    }
 
     /**
      * @param array<string, array<string, Image>>|Image[][] $images
@@ -106,6 +91,8 @@ class DeploymentTranscriber implements DeploymentInterface
             version: $version,
             prefixer: $prefixer,
             requireLabel: $requireLabel,
+            strategyKey: 'strategy',
+            //Kubernetes merges an update with the previous manifest: null erases the previous value
             updateStrategy: static fn (): array => match ($pod->getUpgradeStrategy()) {
                 UpgradeStrategy::RollingUpgrade => [
                     'type' => 'RollingUpdate',
@@ -116,6 +103,7 @@ class DeploymentTranscriber implements DeploymentInterface
                 ],
                 UpgradeStrategy::Recreate => [
                     'type' => 'Recreate',
+                    'rollingUpdate' => null,
                 ],
                 UpgradeStrategy::OnDelete => throw new InvalidArgumentException(
                     'OnDelete strategy is not available for stateless pod'
@@ -220,10 +208,6 @@ class DeploymentTranscriber implements DeploymentInterface
                     defaultsBag: $defaultsBag,
                     versionLevel: $versionLevel,
                 );
-
-                if (null !== $previousDeployment && UpgradeStrategy::Recreate === $pod->getUpgradeStrategy()) {
-                    $kubeSet = self::erasePreviousRollingUpdate($kubeSet);
-                }
 
                 try {
                     $result = $dRepository->apply($kubeSet);
