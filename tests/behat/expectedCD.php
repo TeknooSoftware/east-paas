@@ -820,7 +820,7 @@ return static function (
             new Job(
                 name: 'job-translation',
                 successCondition: new SuccessCondition(
-                    successExitCode: [0, 5],
+                    successExitCode: [0],
                     failureExistCode: [1],
                     containerName: 'php-translation',
                 ),

@@ -29,6 +29,7 @@ use DomainException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Container;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\HealthCheck;
@@ -1618,5 +1619,95 @@ class StatefulSetsTranscriberTest extends TestCase
             ],
             $manifest['spec']['template']['metadata']['labels'],
         );
+    }
+
+    /**
+     * @return array<string, array{0: UpgradeStrategy, 1: int, 2: string, 3: array<string, mixed>}>
+     */
+    public static function upgradeStrategiesProvider(): array
+    {
+        $rolling = static fn (?int $maxUnavailable): array => [
+            'type' => 'RollingUpdate',
+            'rollingUpdate' => ['maxUnavailable' => $maxUnavailable],
+        ];
+        $onDelete = ['type' => 'OnDelete', 'rollingUpdate' => null];
+
+        return [
+            'rolling upgrade, 1.30' => [UpgradeStrategy::RollingUpgrade, 2, '1.30', $rolling(null)],
+            'rolling upgrade, 1.36' => [UpgradeStrategy::RollingUpgrade, 2, '1.36', $rolling(null)],
+            'rolling upgrade, 1.37' => [UpgradeStrategy::RollingUpgrade, 2, '1.37', $rolling(2)],
+            'rolling upgrade, 1.37, 0 unavailable' => [UpgradeStrategy::RollingUpgrade, 0, '1.37', $rolling(null)],
+            'recreate, 1.30' => [UpgradeStrategy::Recreate, 2, '1.30', $onDelete],
+            'recreate, 1.37' => [UpgradeStrategy::Recreate, 2, '1.37', $onDelete],
+            'on delete, 1.30' => [UpgradeStrategy::OnDelete, 2, '1.30', $onDelete],
+            'on delete, 1.37' => [UpgradeStrategy::OnDelete, 2, '1.37', $onDelete],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $expectedStrategy
+     */
+    #[DataProvider('upgradeStrategiesProvider')]
+    public function testRunWritesTheUpdateStrategyOfTheStatefulSet(
+        UpgradeStrategy $upgradeStrategy,
+        int $maxUnavailablePods,
+        string $versionLevel,
+        array $expectedStrategy,
+    ): void {
+        $cd = $this->createStub(CompiledDeploymentInterface::class);
+        $cd->method('foreachPod')
+            ->willReturnCallback(
+                function (callable $callback) use ($cd, $upgradeStrategy, $maxUnavailablePods): Stub {
+                    $callback(
+                        new Pod(
+                            name: 'database',
+                            replicas: 3,
+                            containers: [new Container('mariadb', 'registry.hub.docker.com/library/mariadb', '11')],
+                            maxUpgradingPods: 4,
+                            maxUnavailablePods: $maxUnavailablePods,
+                            upgradeStrategy: $upgradeStrategy,
+                            isStateless: false,
+                        ),
+                        [],
+                        [],
+                        'a-prefix',
+                    );
+
+                    return $cd;
+                }
+            );
+
+        $manifest = [];
+        $sfsRepo = $this->createMock(StatefulSetRepository::class);
+        $sfsRepo->method('setLabelSelector')->willReturnSelf();
+        $sfsRepo->method('first')->willReturn(null);
+        $sfsRepo->expects($this->once())
+            ->method('apply')
+            ->willReturnCallback(
+                function (StatefulSet $model) use (&$manifest): array {
+                    $manifest = $model->toArray();
+
+                    return ['foo'];
+                }
+            );
+
+        $kubeClient = $this->createStub(KubeClient::class);
+        $kubeClient->method('__call')->willReturnMap([['statefulsets', [], $sfsRepo]]);
+
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->once())->method('success')->with(['foo']);
+        $promise->expects($this->never())->method('fail');
+
+        new StatefulSetsTranscriber('paas.east.teknoo.net', $versionLevel)->transcribe(
+            compiledDeployment: $cd,
+            client: $kubeClient,
+            promise: $promise,
+            defaultsBag: $this->createStub(DefaultsBag::class),
+            namespace: 'default_namespace',
+            useHierarchicalNamespaces: false,
+        );
+
+        $this->assertSame($expectedStrategy, $manifest['spec']['updateStrategy']);
+        $this->assertArrayNotHasKey('strategy', $manifest['spec']);
     }
 }

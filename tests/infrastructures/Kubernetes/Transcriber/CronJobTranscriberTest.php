@@ -28,6 +28,7 @@ namespace Teknoo\Tests\East\Paas\Infrastructures\Kubernetes\Transcriber;
 use DomainException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Teknoo\East\Foundation\Time\SleepServiceInterface;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Container;
@@ -50,13 +51,17 @@ use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\PersistentVolume;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\SecretVolume;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\Volume;
 use Teknoo\East\Paas\Contracts\Compilation\CompiledDeploymentInterface;
+use Teknoo\East\Paas\Infrastructures\Kubernetes\Exception\DeletionTimeoutException;
 use Teknoo\East\Paas\Infrastructures\Kubernetes\Transcriber\CronJobTranscriber;
 use Teknoo\Kubernetes\Client as KubeClient;
 use Teknoo\Kubernetes\Model\CronJob;
+use Teknoo\Kubernetes\Model\DeleteOptions;
 use Teknoo\Kubernetes\Repository\CronJobRepository;
 use Teknoo\Kubernetes\Repository\DeploymentRepository;
 use Teknoo\Recipe\Promise\PromiseInterface;
 use Throwable;
+
+use function array_keys;
 
 /**
  * @license     http://teknoo.software/license/bsd-3         3-Clause BSD License
@@ -1783,5 +1788,115 @@ class CronJobTranscriberTest extends TestCase
 
         $this->assertFalse($capturedSpec['hostUsers']);
         $this->assertArrayNotHasKey('initContainers', $capturedSpec);
+    }
+
+    /**
+     * @param callable(int): bool $exists Receives the rank of the call to `exists()`, from 1
+     * @return array{0: list<string>, 1: array<string, mixed>} ordered calls and options of the deletion
+     */
+    private function redeploy(callable $exists, PromiseInterface $promise): array
+    {
+        $calls = [];
+        $options = [];
+        $checks = 0;
+
+        $repo = $this->createStub(CronJobRepository::class);
+        $repo->method('setFieldSelector')->willReturnSelf();
+        $repo->method('first')->willReturn(new CronJob(['metadata' => ['name' => 'a-prefix-backup-dump-cronjob']]));
+        $repo->method('exists')->willReturnCallback(
+            static function (string $name) use (&$calls, &$checks, $exists): bool {
+                $calls[] = 'exists ' . $name;
+
+                return $exists(++$checks);
+            }
+        );
+        $repo->method('delete')->willReturnCallback(
+            static function (CronJob $model, DeleteOptions $deleteOptions) use (&$calls, &$options): array {
+                $calls[] = 'delete ' . $model->getMetadata('name');
+                $options = $deleteOptions->toArray();
+
+                return [];
+            }
+        );
+        $repo->method('apply')->willReturnCallback(
+            static function (CronJob $model) use (&$calls): array {
+                $calls[] = 'apply ' . $model->getMetadata('name');
+
+                return ['foo'];
+            }
+        );
+
+        $kubeClient = $this->createStub(KubeClient::class);
+        $kubeClient->method('__call')->willReturnMap([['cronJobs', [], $repo]]);
+
+        $cd = $this->createStub(CompiledDeploymentInterface::class);
+        $cd->method('foreachJob')
+            ->willReturnCallback(function (callable $callback) use ($cd): Stub {
+                $callback($this->buildScheduledJob(), [], [], 'a-prefix');
+
+                return $cd;
+            });
+
+        $sleepService = $this->createStub(SleepServiceInterface::class);
+        $sleepService->method('wait')->willReturnCallback(
+            static function (int $seconds) use (&$calls, $sleepService): SleepServiceInterface {
+                $calls[] = 'wait ' . $seconds;
+
+                return $sleepService;
+            }
+        );
+
+        $this->buildTranscriber()->setSleepService($sleepService)->transcribe(
+            compiledDeployment: $cd,
+            client: $kubeClient,
+            promise: $promise,
+            defaultsBag: $this->createStub(DefaultsBag::class),
+            namespace: 'default_namespace',
+            useHierarchicalNamespaces: false,
+        );
+
+        return [$calls, $options];
+    }
+
+    public function testRunKeepsTheJobsOfThePreviousCronJobAndWaitsForItsDeletion(): void
+    {
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->once())->method('success')->with([['foo']]);
+        $promise->expects($this->never())->method('fail');
+
+        //Still there at the first check after the deletion
+        [$calls, $options] = $this->redeploy(static fn (int $check): bool => 3 > $check, $promise);
+
+        $this->assertSame(['propagationPolicy' => 'Orphan', 'gracePeriodSeconds' => 0], $options);
+        $this->assertSame(
+            [
+                'exists a-prefix-backup-dump-cronjob',
+                'delete a-prefix-backup-dump-cronjob',
+                'wait 2',
+                'exists a-prefix-backup-dump-cronjob',
+                'wait 2',
+                'exists a-prefix-backup-dump-cronjob',
+                'apply a-prefix-backup-dump-cronjob',
+            ],
+            $calls,
+        );
+    }
+
+    public function testRunFailsWhenThePreviousCronJobIsNeverDeleted(): void
+    {
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->never())->method('success');
+        $promise->expects($this->once())
+            ->method('fail')
+            ->with(
+                new DeletionTimeoutException(
+                    'The previous CronJob a-prefix-backup-dump-cronjob is still not deleted after 30 seconds'
+                )
+            );
+
+        [$calls] = $this->redeploy(static fn (): bool => true, $promise);
+
+        $this->assertCount(15, array_keys($calls, 'wait 2', true));
+        $this->assertNotContains('apply a-prefix-backup-dump-cronjob', $calls);
     }
 }

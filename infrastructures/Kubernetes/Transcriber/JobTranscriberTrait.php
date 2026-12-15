@@ -102,31 +102,21 @@ trait JobTranscriberTrait
             $specs['spec']['ttlSecondsAfterFinished'] = $ttl;
         }
 
-        if (null !== ($successCondition = $job->getSuccessCondition())) {
-            $rules = [];
+        $successCondition = $job->getSuccessCondition();
+        if (!empty($successCondition->failureExistCode)) {
+            $rule = [
+                'action' => 'FailJob',
+                'onExitCodes' => [
+                    'operator' => 'In',
+                    'values' => $successCondition->failureExistCode,
+                ],
+            ];
 
-            foreach (['successExitCode', 'failureExistCode'] as $code) {
-                if (!empty($successCondition->{$code})) {
-                    $rule = [
-                        'action' => match ($code) {
-                            'successExitCode' => 'Ignore',
-                            'failureExistCode' => 'FailJob',
-                        },
-                        'onExitCodes' => [
-                            'operator' => 'In',
-                            'values' => $successCondition->{$code},
-                        ]
-                    ];
-
-                    if (!empty($successCondition->containerName)) {
-                        $rule['onExitCodes']['containerName'] = $successCondition->containerName;
-                    }
-
-                    $rules[] = $rule;
-                }
+            if (!empty($successCondition->containerName)) {
+                $rule['onExitCodes']['containerName'] = $successCondition->containerName;
             }
 
-            $specs['spec']['podFailurePolicy']['rules'] = $rules;
+            $specs['spec']['podFailurePolicy']['rules'] = [$rule];
         }
 
         return $specs;

@@ -1091,6 +1091,9 @@ EOF,
             'duplicated ingress error' => <<<EOF
 {"type":"https:\/\/teknoo.software\/probs\/issue","title":"teknoo.east.paas.error.recipe.configuration.compilation_error","status":400,"detail":["teknoo.east.paas.error.recipe.configuration.compilation_error","Ingress demo-nginx is already defined in the deployment"]}
 EOF,
+            'job success code error' => <<<EOF
+{"type":"https:\/\/teknoo.software\/probs\/issue","title":"Kubernetes accepts only the exit code 0 in `success-on`, job job-translation","status":400,"detail":["Kubernetes accepts only the exit code 0 in `success-on`, job job-translation"]}
+EOF,
             'job validation error' => <<<EOF
 {"type":"https:\/\/teknoo.software\/probs\/issue","title":"DOMDocument::schemaValidateSource(): Element '{http:\/\/xml.teknoo.software\/schemas\/east\/paas-validation}jobs': This element is not expected.","status":400,"detail":["DOMDocument::schemaValidateSource(): Element '{http:\/\/xml.teknoo.software\/schemas\/east\/paas-validation}jobs': This element is not expected."]}
 EOF,
@@ -1566,6 +1569,12 @@ EOF,
     {
         $this->paasFile = __DIR__ . '/paas.with-jobs.yaml';
         self::$jobsDefined = true;
+    }
+
+    #[Given('a project with a paas file with a job accepting another exit code than 0')]
+    public function aProjectWithAPaasFileWithAJobAcceptingAnotherExitCodeThan0(): void
+    {
+        $this->paasFile = __DIR__ . '/paas.with-job-success-code.yaml';
     }
 
     #[Given('a project with a paas file with shared volumes')]
@@ -2636,8 +2645,13 @@ EOF;
             }
         }
 
+        $statefulSetMaxUnavailable = 'null';
+        if (version_compare($versionLevel, '1.37', '>=')) {
+            $statefulSetMaxUnavailable = '1';
+        }
+
         if ($useImageVolumes) {
-            $populatedMountSubPath = ",\n                                        \"subPath\": \"/foo/bar\"";
+            $populatedMountSubPath = ",\n                                        \"subPath\": \"foo/bar\"";
         } else {
             $populatedMountSubPath = '';
         }
@@ -2989,17 +3003,6 @@ JSON;
                 "podFailurePolicy": {
                     "rules": [
                         {
-                            "action": "Ignore",
-                            "onExitCodes": {
-                                "operator": "In",
-                                "values": [
-                                    0,
-                                    5
-                                ],
-                                "containerName": "php-translation"
-                            }
-                        },
-                        {
                             "action": "FailJob",
                             "onExitCodes": {
                                 "operator": "In",
@@ -3246,7 +3249,8 @@ EOF;
             "spec": {
                 "replicas": 1,
                 "strategy": {
-                    "type": "Recreate"
+                    "type": "Recreate",
+                    "rollingUpdate": null
                 },
                 "selector": {
                     "matchLabels": {
@@ -3361,11 +3365,10 @@ EOF;
             "spec": {
                 "replicas": 2,
                 "serviceName": "{$prefix}php-pods",
-                "strategy": {
+                "updateStrategy": {
                     "type": "RollingUpdate",
                     "rollingUpdate": {
-                        "maxSurge": 2,
-                        "maxUnavailable": 1
+                        "maxUnavailable": {$statefulSetMaxUnavailable}
                     }
                 },
                 "selector": {
@@ -3824,11 +3827,10 @@ EOF;
             "spec": {
                 "replicas": 1,
                 "serviceName": "{$prefix}database",
-                "strategy": {
+                "updateStrategy": {
                     "type": "RollingUpdate",
                     "rollingUpdate": {
-                        "maxSurge": 1,
-                        "maxUnavailable": 0
+                        "maxUnavailable": null
                     }
                 },
                 "selector": {

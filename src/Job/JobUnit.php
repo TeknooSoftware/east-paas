@@ -52,6 +52,7 @@ use Teknoo\Recipe\Promise\Promise;
 use Teknoo\Recipe\Promise\PromiseInterface;
 use Throwable;
 
+use function array_diff;
 use function is_array;
 use function is_string;
 use function preg_match;
@@ -260,6 +261,30 @@ class JobUnit implements JobUnitInterface
     }
 
     /**
+     * @param array{jobs?: array<string, array{completions?: array{success-on?: int[]}}>} $values
+     */
+    private function checkSuccessCodes(array $values): void
+    {
+        foreach ($this->clusters as $cluster) {
+            $cluster->visit('type', static function (string $type) use ($values): void {
+                if ('kubernetes' !== $type) {
+                    return;
+                }
+
+                foreach ($values['jobs'] ?? [] as $name => $job) {
+                    //With the other codes, Kubernetes can only restart the pod, without end
+                    if (!empty(array_diff($job['completions']['success-on'] ?? [], [0]))) {
+                        throw new DomainException(
+                            "Kubernetes accepts only the exit code 0 in `success-on`, job $name",
+                            400
+                        );
+                    }
+                }
+            });
+        }
+    }
+
+    /**
      * @param array<string, mixed> $values
      * @param PromiseInterface<array<string, mixed>, mixed> $promise
      */
@@ -334,6 +359,7 @@ class JobUnit implements JobUnitInterface
 
         try {
             $updateClosure($values, $updateClosure);
+            $this->checkSuccessCodes($values);
             $promise->success($values);
         } catch (Throwable $error) {
             $promise->fail($error);
