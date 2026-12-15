@@ -27,7 +27,9 @@ namespace Teknoo\Tests\East\Paas\Infrastructures\Kubernetes\Transcriber;
 
 use DomainException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Container;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\HealthCheck;
@@ -1172,5 +1174,93 @@ class DeploymentTranscriberTest extends TestCase
             ],
             $manifest['spec']['template']['metadata']['labels'],
         );
+    }
+
+    /**
+     * @return array<string, array{0: UpgradeStrategy, 1: bool, 2: array<string, mixed>}>
+     */
+    public static function upgradeStrategiesProvider(): array
+    {
+        $rolling = ['type' => 'RollingUpdate', 'rollingUpdate' => ['maxSurge' => 2, 'maxUnavailable' => 1]];
+
+        return [
+            'rolling upgrade' => [UpgradeStrategy::RollingUpgrade, false, $rolling],
+            'recreate' => [UpgradeStrategy::Recreate, false, ['type' => 'Recreate']],
+            'update, rolling upgrade' => [UpgradeStrategy::RollingUpgrade, true, $rolling],
+            'update, recreate' => [
+                UpgradeStrategy::Recreate,
+                true,
+                ['type' => 'Recreate', 'rollingUpdate' => null],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $expectedStrategy
+     */
+    #[DataProvider('upgradeStrategiesProvider')]
+    public function testRunErasesTheRollingUpdateOfThePreviousDeployment(
+        UpgradeStrategy $upgradeStrategy,
+        bool $isUpdate,
+        array $expectedStrategy,
+    ): void {
+        $cd = $this->createStub(CompiledDeploymentInterface::class);
+        $cd->method('foreachPod')
+            ->willReturnCallback(
+                function (callable $callback) use ($cd, $upgradeStrategy): Stub {
+                    $callback(
+                        new Pod(
+                            name: 'demo',
+                            replicas: 2,
+                            containers: [new Container('nginx', 'registry.hub.docker.com/library/nginx', 'alpine')],
+                            maxUpgradingPods: 2,
+                            maxUnavailablePods: 1,
+                            upgradeStrategy: $upgradeStrategy,
+                        ),
+                        [],
+                        [],
+                        'a-prefix',
+                    );
+
+                    return $cd;
+                }
+            );
+
+        $previous = null;
+        if ($isUpdate) {
+            $previous = new Deployment(['metadata' => ['name' => 'a-prefix-demo-dplmt']]);
+        }
+
+        $manifest = [];
+        $dRepo = $this->createMock(DeploymentRepository::class);
+        $dRepo->method('setLabelSelector')->willReturnSelf();
+        $dRepo->method('first')->willReturn($previous);
+        $dRepo->expects($this->once())
+            ->method('apply')
+            ->willReturnCallback(
+                function (Deployment $model) use (&$manifest): array {
+                    $manifest = $model->toArray();
+
+                    return ['foo'];
+                }
+            );
+
+        $kubeClient = $this->createStub(KubeClient::class);
+        $kubeClient->method('__call')->willReturnMap([['deployments', [], $dRepo]]);
+
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->once())->method('success')->with(['foo']);
+        $promise->expects($this->never())->method('fail');
+
+        $this->buildTranscriber()->transcribe(
+            compiledDeployment: $cd,
+            client: $kubeClient,
+            promise: $promise,
+            defaultsBag: $this->createStub(DefaultsBag::class),
+            namespace: 'default_namespace',
+            useHierarchicalNamespaces: false,
+        );
+
+        $this->assertSame($expectedStrategy, $manifest['spec']['strategy']);
     }
 }
