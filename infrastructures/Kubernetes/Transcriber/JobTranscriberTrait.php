@@ -33,6 +33,9 @@ use Teknoo\East\Paas\Compilation\CompiledDeployment\Pod\RestartPolicy;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Value\DefaultsBag;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Volume\Volume;
 
+use function array_filter;
+use function array_values;
+
 /**
  * Trait to factorise jobs' features transcribing
  *
@@ -103,10 +106,10 @@ trait JobTranscriberTrait
         }
 
         if (null !== ($successCondition = $job->getSuccessCondition())) {
-            $rules = [];
-
             foreach (['successExitCode', 'failureExistCode'] as $code) {
-                if (!empty($successCondition->{$code})) {
+                //0 is always a success for Kubernetes, which refuses it in these rules
+                $values = array_values(array_filter($successCondition->{$code}));
+                if (!empty($values)) {
                     $rule = [
                         'action' => match ($code) {
                             'successExitCode' => 'Ignore',
@@ -114,7 +117,7 @@ trait JobTranscriberTrait
                         },
                         'onExitCodes' => [
                             'operator' => 'In',
-                            'values' => $successCondition->{$code},
+                            'values' => $values,
                         ]
                     ];
 
@@ -122,11 +125,9 @@ trait JobTranscriberTrait
                         $rule['onExitCodes']['containerName'] = $successCondition->containerName;
                     }
 
-                    $rules[] = $rule;
+                    $specs['spec']['podFailurePolicy']['rules'][] = $rule;
                 }
             }
-
-            $specs['spec']['podFailurePolicy']['rules'] = $rules;
         }
 
         return $specs;

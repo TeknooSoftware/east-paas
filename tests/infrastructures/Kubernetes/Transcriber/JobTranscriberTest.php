@@ -27,7 +27,9 @@ namespace Teknoo\Tests\East\Paas\Infrastructures\Kubernetes\Transcriber;
 
 use DomainException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Teknoo\East\Foundation\Time\SleepServiceInterface;
 use Teknoo\East\Paas\Compilation\CompiledDeployment\Container;
@@ -1614,5 +1616,94 @@ class JobTranscriberTest extends TestCase
             prefix: 'a-customer-project-deployed-on-a-shared-cluster',
         );
         $this->assertSame($name, $manifest['metadata']['name']);
+    }
+
+    /**
+     * @return array<string, array{0: list<int>, 1: list<int>, 2: list<array{0: string, 1: list<int>}>}>
+     */
+    public static function successConditionsProvider(): array
+    {
+        return [
+            'default codes' => [[0], [1], [['FailJob', [1]]]],
+            '0 with another success code' => [[0, 5], [1], [['Ignore', [5]], ['FailJob', [1]]]],
+            'without 0' => [[5, 6], [1], [['Ignore', [5, 6]], ['FailJob', [1]]]],
+            'only 0' => [[0], [], []],
+        ];
+    }
+
+    /**
+     * Kubernetes refuses the exit code 0 in a `podFailurePolicy`, and a policy without rule
+     *
+     * @param list<int> $successExitCode
+     * @param list<int> $failureExistCode
+     * @param list<array{0: string, 1: list<int>}> $expectedRules
+     */
+    #[DataProvider('successConditionsProvider')]
+    public function testRunWritesThePodFailurePolicyWithoutTheExitCode0(
+        array $successExitCode,
+        array $failureExistCode,
+        array $expectedRules,
+    ): void {
+        $job = new CDJob(
+            name: 'translation',
+            pods: [new Pod('php', 1, [new Container('php', 'registry.hub.docker.com/library/php', '8')])],
+            successCondition: new SuccessCondition($successExitCode, $failureExistCode, 'php'),
+        );
+
+        $cd = $this->createStub(CompiledDeploymentInterface::class);
+        $cd->method('foreachJob')
+            ->willReturnCallback(function (callable $callback) use ($cd, $job): Stub {
+                $callback($job, [], [], 'a-prefix');
+
+                return $cd;
+            });
+
+        $spec = [];
+        $repo = $this->createMock(DeploymentRepository::class);
+        $repo->method('setFieldSelector')->willReturnSelf();
+        $repo->method('first')->willReturn(null);
+        $repo->method('exists')->willReturn(false);
+        $repo->expects($this->once())
+            ->method('apply')
+            ->willReturnCallback(
+                function (Job $model) use (&$spec): array {
+                    $spec = $model->toArray()['spec'];
+
+                    return ['foo'];
+                }
+            );
+
+        $kubeClient = $this->createStub(KubeClient::class);
+        $kubeClient->method('__call')->willReturnMap([['jobs', [], $repo]]);
+
+        $promise = $this->createMock(PromiseInterface::class);
+        $promise->expects($this->once())->method('success');
+        $promise->expects($this->never())->method('fail');
+
+        $this->buildTranscriber()->transcribe(
+            compiledDeployment: $cd,
+            client: $kubeClient,
+            promise: $promise,
+            defaultsBag: $this->createStub(DefaultsBag::class),
+            namespace: 'default_namespace',
+            useHierarchicalNamespaces: false,
+        );
+
+        if (empty($expectedRules)) {
+            $this->assertArrayNotHasKey('podFailurePolicy', $spec);
+
+            return;
+        }
+
+        $this->assertSame(
+            array_map(
+                static fn (array $rule): array => [
+                    'action' => $rule[0],
+                    'onExitCodes' => ['operator' => 'In', 'values' => $rule[1], 'containerName' => 'php'],
+                ],
+                $expectedRules,
+            ),
+            $spec['podFailurePolicy']['rules'],
+        );
     }
 }

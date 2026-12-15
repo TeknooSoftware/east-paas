@@ -2998,7 +2998,6 @@ JSON;
                             "onExitCodes": {
                                 "operator": "In",
                                 "values": [
-                                    0,
                                     5
                                 ],
                                 "containerName": "php-translation"
